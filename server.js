@@ -16,7 +16,13 @@ const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
-// Vercel's /var/task filesystem is read-only; use /tmp automatically in serverless mode
+// Vercel Blob private store when BLOB_READ_WRITE_TOKEN is connected; local file otherwise
+const USE_BLOB = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+let blobSdk = null;
+function getBlobSdk() {
+  if (!blobSdk) blobSdk = require('@vercel/blob');
+  return blobSdk;
+}
 const DATA_DIR = process.env.VERCEL ? path.join('/tmp', 'north-pole-data') : path.join(ROOT, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'quizzes.json');
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -55,6 +61,56 @@ function saveStore() {
   } catch (err) {
     console.error('Failed to persist store:', err.message);
   }
+}
+
+const quizBlobPath = (code) => `quizzes/${String(code).toUpperCase()}.json`;
+
+async function getQuizByCode(code) {
+  const key = String(code || '').toUpperCase();
+  if (USE_BLOB) {
+    try {
+      const { get: blobGet, BlobNotFoundError } = getBlobSdk();
+      const result = await blobGet(quizBlobPath(key), { access: 'private', useCache: false });
+      if (!result || result.statusCode !== 200 || !result.stream) return null;
+      const text = await new Response(result.stream).text();
+      return JSON.parse(text);
+    } catch (err) {
+      if (err && (err.name === 'BlobNotFoundError' || err.status === 404)) return null;
+      console.error('Blob read failed:', err?.message || err);
+      throw err;
+    }
+  }
+  return store.quizzes[key] || null;
+}
+
+async function saveQuiz(quiz) {
+  const key = String(quiz.code || '').toUpperCase();
+  if (USE_BLOB) {
+    const { put: blobPut } = getBlobSdk();
+    await blobPut(quizBlobPath(key), JSON.stringify(quiz), {
+      access: 'private',
+      allowOverwrite: true,
+      addRandomSuffix: false,
+      contentType: 'application/json'
+    });
+    return;
+  }
+  store.quizzes[key] = quiz;
+  saveStore();
+}
+
+async function genUniqueCode() {
+  for (let i = 0; i < 12; i++) {
+    let c = '';
+    for (let j = 0; j < 6; j++) c += CODE_CHARS[crypto.randomInt(0, CODE_CHARS.length)];
+    if (!USE_BLOB) {
+      if (!store.quizzes[c]) return c;
+    } else {
+      const existing = await getQuizByCode(c);
+      if (!existing) return c;
+    }
+  }
+  return crypto.randomBytes(3).toString('hex').toUpperCase();
 }
 
 const normName = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -271,7 +327,11 @@ async function handler(req, res) {
 
   // Health check
   if (pathname === '/health') {
-    return sendJson(res, 200, { ok: true, quizzes: Object.keys(store.quizzes).length });
+    return sendJson(res, 200, {
+      ok: true,
+      storage: USE_BLOB ? 'vercel-blob' : 'local-file',
+      quizzes: USE_BLOB ? undefined : Object.keys(store.quizzes).length
+    });
   }
 
   // Create quiz
@@ -279,7 +339,7 @@ async function handler(req, res) {
     try {
       const body = await readJson(req);
       const data = sanitizeQuizPayload(body);
-      const code = genCode();
+      const code = await genUniqueCode();
       const creatorPin = /^\d{4}$/.test(String(body?.creatorPin || '')) ? String(body.creatorPin) : genPin();
       const quiz = {
         code,
@@ -288,16 +348,17 @@ async function handler(req, res) {
         submissions: [],
         ...data
       };
-      store.quizzes[code] = quiz;
-      saveStore();
+      await saveQuiz(quiz);
       return sendJson(res, 201, {
         ok: true,
+        storage: USE_BLOB ? 'vercel-blob' : 'local-file',
         code,
         creatorPin,
         sharePath: `/?quiz=${code}`,
         quiz: publicQuiz(quiz)
       });
     } catch (err) {
+      console.error('Create quiz error:', err?.message || err);
       return sendJson(res, 400, { ok: false, error: err.message || 'Could not create quiz.' });
     }
   }
@@ -307,7 +368,7 @@ async function handler(req, res) {
   if (match) {
     const code = match[1].toUpperCase();
     const action = match[3] || '';
-    const quiz = store.quizzes[code];
+    const quiz = await getQuizByCode(code);
     if (!quiz) return sendJson(res, 404, { ok: false, error: 'Quiz link is invalid or expired!' });
 
     if (req.method === 'GET' && !action) {
@@ -392,8 +453,9 @@ async function handler(req, res) {
           attemptNo: prevCount + 1,
           details
         };
+        if (!Array.isArray(quiz.submissions)) quiz.submissions = [];
         quiz.submissions.push(submission);
-        saveStore();
+        await saveQuiz(quiz);
 
         const prize = pickPrizeForScore(quiz, pct);
         return sendJson(res, 200, {

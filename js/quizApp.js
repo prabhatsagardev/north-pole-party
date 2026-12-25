@@ -811,10 +811,10 @@
       ok: true,
       code,
       creatorPin,
-      urlToken,
+      urlToken: data ? '' : urlToken,
       hasCustomPhotos,
       quiz: data?.quiz || localQuizObj,
-      embeddedQuiz: localQuizObj,
+      embeddedQuiz: data ? null : localQuizObj,
       savedOnline: !!data
     };
 
@@ -823,7 +823,7 @@
       pin: creatorPin,
       title: sharePayload.quiz.title,
       type: sharePayload.quiz.type,
-      urlToken
+      urlToken: sharePayload.urlToken
     });
     saveMyQuizzes();
     audio.sfx('victory'); popConfetti(64, draft.type === 'couple');
@@ -835,32 +835,35 @@
   // SHARE SCREEN
   // =========================================================================
   function showShareScreen(data) {
-    const shareUrl = buildQuizShareUrl(data.code, data.urlToken || '');
+    const isCloud = !!data.savedOnline;
+    const shareUrl = buildQuizShareUrl(data.code, isCloud ? '' : (data.urlToken || ''));
     const isCouple = data.quiz.type === 'couple';
     $('shareCard').className = `card ${isCouple ? 'couple-accent' : ''}`;
     $('shareCard').innerHTML = `
       <div style="text-align:center">
-        <span class="eyebrow ${isCouple ? 'rose' : ''}">🎉 Quiz Ready · Forever Link!</span>
+        <span class="eyebrow ${isCouple ? 'rose' : ''}">${isCloud ? '🎉 Quiz Ready · Saved to Cloud DB!' : '🎉 Quiz Ready · Forever Link!'}</span>
         <h1 style="font-size:26px;margin-top:8px">${esc(data.quiz.title)}</h1>
-        <p class="muted" style="margin-top:4px">Send this link to your ${isCouple ? 'partner' : 'friends'}! It opens on any phone &amp; never expires 🔥</p>
+        <p class="muted" style="margin-top:4px">${isCloud ? `Share this short link! Every ${isCouple ? 'partner' : 'friend'} score syncs live to your dashboard 🔥` : `Send this link to your ${isCouple ? 'partner' : 'friends'}! It opens on any phone & never expires.`}</p>
       </div>
       <div class="share-link-box" style="margin-top:14px">${esc(shareUrl)}</div>
       <div class="muted" style="margin-top:6px;text-align:center;font-size:11.5px">
-        ${data.hasCustomPhotos ? '⚠️ Custom photos are not embedded inside the forever-link — stickers &amp; text will always show!' : '📸 No database needed! Friends can send a screenshot of their final score card.'}
+        ${isCloud
+          ? '☁️ Live leaderboard, custom photos &amp; anti-cheat answers active across all phones!'
+          : (data.hasCustomPhotos ? '⚠️ Custom photos are not embedded inside offline links — stickers &amp; text will always show!' : '📸 Offline-safe link! Friends can send a screenshot of their final score card.')}
       </div>
       <div class="card" style="margin-top:10px;padding:12px;text-align:center;background:rgba(255,255,255,0.06)">
-        <div class="muted">🔐 Creator PIN (Save this to view scores!)</div>
+        <div class="muted">🔐 Creator PIN (Save this to view live scores!)</div>
         <div style="font-family:'Space Grotesk',sans-serif;font-size:28px;font-weight:800;letter-spacing:0.25em;color:var(--gold);margin-top:2px">${esc(data.creatorPin)}</div>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px">
-        <button class="btn ${isCouple ? 'btn-rose' : 'btn-gold'}" id="btnCopyShare">📋 Copy Forever Link</button>
+        <button class="btn ${isCouple ? 'btn-rose' : 'btn-gold'}" id="btnCopyShare">📋 ${isCloud ? 'Copy Quiz Link' : 'Copy Forever Link'}</button>
         <a class="btn btn-mint" id="btnWaShare" target="_blank" rel="noopener" style="text-decoration:none">💬 Share on WhatsApp</a>
         <button class="btn btn-soft" id="btnPreviewPlay">▶ Test Play Quiz</button>
         <button class="btn btn-soft" id="btnOpenDashNow">👑 Live Scoreboard (${esc(data.code)})</button>
       </div>
     `;
     $('btnCopyShare').addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(shareUrl); toast('Forever link copied! Share it now 🔥'); audio.sfx('tap'); }
+      try { await navigator.clipboard.writeText(shareUrl); toast(isCloud ? 'Quiz link copied! Share it now 🔥' : 'Forever link copied! Share it now 🔥'); audio.sfx('tap'); }
       catch { toast(shareUrl); }
     });
     const waText = isCouple
@@ -1303,13 +1306,13 @@
 
     const isCouple = data.type === 'couple';
     setBackdrop(isCouple ? 'couple' : 'friends');
-    const shareUrl = buildQuizShareUrl(data.code, token);
+    const shareUrl = buildQuizShareUrl(data.code, data.offlineMode ? token : '');
     $('resultsCard').className = `card ${isCouple ? 'couple-accent' : ''}`;
     $('resultsCard').innerHTML = `
       <span class="eyebrow ${isCouple ? 'rose' : ''}">👑 Creator Dashboard · ${esc(data.code)}</span>
       <h1 style="font-size:24px;margin-top:6px">${esc(data.title)}</h1>
       <div class="share-link-box" style="margin-top:10px">${esc(shareUrl)}</div>
-      <button class="btn btn-gold" id="btnCopyDashLink" style="margin-top:8px">📋 Copy Forever Link</button>
+      <button class="btn btn-gold" id="btnCopyDashLink" style="margin-top:8px">📋 ${data.offlineMode ? 'Copy Forever Link' : 'Copy Quiz Link'}</button>
       ${data.offlineMode ? `<div class="muted" style="margin-top:8px;text-align:center;font-size:11.5px">📱 Showing scores from this device (no cloud DB connected). Ask friends on other phones to send a screenshot of their final result card!</div>` : ''}
 
       <span class="lbl">🏆 Scores (${data.leaderboard.length} players)</span>

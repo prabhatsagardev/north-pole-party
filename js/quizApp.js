@@ -40,6 +40,208 @@
   }
 
   // =========================================================================
+  // ZERO-DB FOREVER-LINK ENCODER / DECODER (UTF-8 Safe Base64URL)
+  // Makes every quiz link work on ALL phones forever even without a database!
+  // =========================================================================
+  function b64uEncode(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function b64uDecode(b64) {
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/') + pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function getDeckPool(type) {
+    const base = window.QUIZ_SUGGESTIONS[type === 'couple' ? 'couple' : 'friends'] || [];
+    const extras = window.QUIZ_SUGGESTIONS[type === 'couple' ? 'extrasCouple' : 'extrasFriends'] || [];
+    return base.concat(extras);
+  }
+
+  function encodeQuizForUrl(quizObj, code) {
+    const type = quizObj.type === 'couple' ? 'couple' : 'friends';
+    const pool = getDeckPool(type);
+    const ansArr = [];
+    const qs = (quizObj.questions || []).slice(0, 10).map((q) => {
+      const ans = Number.isInteger(q.ans) ? Math.max(0, Math.min(1, q.ans)) : 0;
+      ansArr.push(ans);
+      const o0 = q.opts?.[0] || {};
+      const o1 = q.opts?.[1] || {};
+      const matchIdx = pool.findIndex(p =>
+        p.q === q.q &&
+        (p.hint || '') === (q.hint || '') &&
+        p.opts[0]?.text === o0.text && (p.opts[0]?.sticker || '') === (o0.sticker || '') &&
+        p.opts[1]?.text === o1.text && (p.opts[1]?.sticker || '') === (o1.sticker || '')
+      );
+      if (matchIdx >= 0) return matchIdx;
+      return [
+        q.q,
+        q.hint || '',
+        [o0.text || 'Option 1', o0.sticker || '✨', o0.bg || ''],
+        [o1.text || 'Option 2', o1.sticker || '✨', o1.bg || '']
+      ];
+    });
+    const compact = {
+      v: 1,
+      c: code || '',
+      t: type === 'couple' ? 'c' : 'f',
+      m: quizObj.subMode === 'selected' ? 's' : (quizObj.subMode === 'knowme' ? 'k' : (type === 'couple' ? 'm' : 'o')),
+      cn: (quizObj.creatorName || '').trim().slice(0, 24),
+      ca: quizObj.creatorAvatar || '👦',
+      tt: (quizObj.title || '').trim().slice(0, 60),
+      p: (quizObj.prize || '').trim().slice(0, 80),
+      a: ansArr,
+      q: qs
+    };
+    if (type === 'couple' && quizObj.partnerName) compact.pn = quizObj.partnerName.trim().slice(0, 24);
+    if (type === 'couple' && quizObj.partnerAvatar) compact.pa = quizObj.partnerAvatar;
+    if (type === 'friends' && quizObj.subMode === 'selected' && Array.isArray(quizObj.invitedNames) && quizObj.invitedNames.length) {
+      compact.in = quizObj.invitedNames.slice(0, 40);
+    }
+    return b64uEncode(JSON.stringify(compact));
+  }
+
+  function decodeQuizFromUrl(token) {
+    if (!token) return null;
+    try {
+      const d = JSON.parse(b64uDecode(token));
+      if (!d || d.v !== 1 || !Array.isArray(d.q) || !Array.isArray(d.a)) return null;
+      const type = d.t === 'c' ? 'couple' : 'friends';
+      const subMode = type === 'couple'
+        ? (d.m === 'k' ? 'knowme' : 'same')
+        : (d.m === 's' ? 'selected' : 'open');
+      const pool = getDeckPool(type);
+      const creatorName = d.cn || (type === 'couple' ? 'Partner 1' : 'Host');
+      const partnerName = type === 'couple' ? (d.pn || '') : '';
+      const questions = d.q.slice(0, 10).map((entry, idx) => {
+        const ans = Number.isInteger(d.a[idx]) ? Math.max(0, Math.min(1, d.a[idx])) : 0;
+        if (typeof entry === 'number' && pool[entry]) {
+          const p = pool[entry];
+          return {
+            q: p.q,
+            hint: p.hint || '',
+            ans,
+            opts: p.opts.slice(0, 2).map(o => ({ text: o.text, sticker: o.sticker || '✨', bg: o.bg || '', accent: o.accent || '', img: '' }))
+          };
+        }
+        if (Array.isArray(entry) && entry.length >= 4) {
+          const mkOpt = (arr, defBg) => ({
+            text: String(arr?.[0] || ''),
+            sticker: String(arr?.[1] || '✨'),
+            bg: /^linear-gradient\([0-9deg, #a-fA-F()%.]+\)$/.test(String(arr?.[2] || '')) ? arr[2] : defBg,
+            accent: '',
+            img: ''
+          });
+          return {
+            q: String(entry[0] || `Question ${idx + 1}`),
+            hint: String(entry[1] || ''),
+            ans,
+            opts: [
+              mkOpt(entry[2], 'linear-gradient(155deg,#ff5c82,#6b1535)'),
+              mkOpt(entry[3], 'linear-gradient(155deg,#38bdf8,#1e3a8a)')
+            ]
+          };
+        }
+        return null;
+      }).filter(Boolean);
+      if (!questions.length) return null;
+      return {
+        code: String(d.c || 'LOCAL').toUpperCase().slice(0, 8),
+        type,
+        subMode,
+        title: d.tt || (type === 'couple' ? `${creatorName} & ${partnerName || 'You'} 💕` : `${creatorName}'s Squad Quiz 🎉`),
+        creatorName,
+        creatorAvatar: d.ca || '👦',
+        partnerName,
+        partnerAvatar: d.pa || '👧',
+        invitedNames: Array.isArray(d.in) ? d.in : [],
+        prize: d.p || (type === 'couple' ? 'Unlimited Kisses + Movie Date 💋🎬' : 'Squad Crown & Free Coffee ☕👑'),
+        allowRetry: true,
+        hideLeaderboard: false,
+        questions,
+        leaderboard: localBuildLeaderboard(String(d.c || 'LOCAL').toUpperCase())
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function buildQuizShareUrl(code, token) {
+    const base = `${window.location.origin}/?quiz=${encodeURIComponent(code)}`;
+    return token ? `${base}&d=${token}` : base;
+  }
+
+  function genLocalCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let c = '';
+    for (let i = 0; i < 6; i++) c += chars[Math.floor(Math.random() * chars.length)];
+    return c;
+  }
+
+  function localScoresKey(code) { return `npp_local_scores_${String(code || '').toUpperCase()}`; }
+  function loadLocalSubs(code) {
+    try { return JSON.parse(localStorage.getItem(localScoresKey(code)) || '[]'); } catch { return []; }
+  }
+  function saveLocalSubs(code, subs) {
+    try { localStorage.setItem(localScoresKey(code), JSON.stringify(subs.slice(-40))); } catch {}
+  }
+  function localBuildLeaderboard(code) {
+    const subs = loadLocalSubs(code);
+    const byName = new Map();
+    for (const s of subs) {
+      const k = norm(s.playerName);
+      if (!byName.has(k)) byName.set(k, s);
+    }
+    return Array.from(byName.values())
+      .sort((a, b) => b.score - a.score || a.ts - b.ts)
+      .map(s => ({
+        playerName: s.playerName,
+        playerAvatar: s.playerAvatar || '🧑',
+        score: s.score,
+        total: s.total,
+        pct: s.pct,
+        ts: s.ts,
+        retries: subs.filter(x => norm(x.playerName) === norm(s.playerName)).length - 1
+      }));
+  }
+
+  function localValidateJoin(quiz, rawName) {
+    const name = String(rawName || '').trim().slice(0, 24);
+    if (!name) return { ok: false, error: 'Please enter your name!' };
+    const key = norm(name);
+    if (quiz.type === 'friends' && quiz.subMode === 'selected') {
+      const allowed = (quiz.invitedNames || []).some(n => norm(n) === key);
+      if (!allowed) return { ok: false, error: `"${name}" is not on this quiz's invite list! Check your spelling with the creator.` };
+    }
+    if (quiz.type === 'couple') {
+      if (norm(quiz.creatorName) === key) {
+        return { ok: false, error: "That matches the creator's name! Please enter the partner's name." };
+      }
+      if (quiz.partnerName && norm(quiz.partnerName) !== key) {
+        return { ok: false, error: "That name doesn't match the invited partner! Please enter the exact partner name 💕" };
+      }
+    }
+    return { ok: true, name };
+  }
+
+  function localPickPrizeForScore(quiz, pct) {
+    if (quiz.type === 'couple') {
+      if (pct >= 80) return { tier: 'legend', badge: '💋 Grand Couple Prize', title: 'Soulmates Unlocked!', reward: quiz.prize };
+      if (pct >= 50) return { tier: 'sweet', badge: '🌹 Sweet Match Prize', title: 'Cute Chaos Pair!', reward: 'Warm Hug + Ice Cream Date 🍦🤗' };
+      return { tier: 'funny', badge: '☕ Date Homework', title: 'Time for a Coffee Date!', reward: 'One Long Coffee Date & Catch-Up ☕💕' };
+    }
+    if (pct >= 80) return { tier: 'legend', badge: '👑 Bestie Legend', title: 'Real One Verified!', reward: quiz.prize };
+    if (pct >= 50) return { tier: 'sweet', badge: '✨ Good Friend', title: 'Close Enough Crew!', reward: 'Free Snacks & Cold Drink 🥤' };
+    return { tier: 'funny', badge: '😂 Fake Friend Alert', title: 'Caught Lackin!', reward: 'First Round of Snacks Is On You 😅🎉' };
+  }
+
+  // =========================================================================
   // REALISTIC FALLING ROSE PETALS + SNOW + CONFETTI CANVAS
   // =========================================================================
   const fxCanvas = $('fxCanvas');
@@ -586,21 +788,46 @@
     if (!draft) return;
     // Default any unanswered question safely to 0
     draft.questions.forEach(q => { if (q.ans < 0) q.ans = 0; });
+    const hasCustomPhotos = draft.questions.some(q => q.opts?.some(o => o.img));
+
+    // Try saving to API first (for bonus server sync), but ALWAYS build a zero-DB forever-link!
+    let data = null;
     try {
       const res = await fetch('/api/quizzes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(draft)
       });
-      const data = await readApiJson(res);
-      if (!res.ok || !data.ok) { toast(data.error || `Create failed (${res.status})`); return; }
-      myQuizzes.unshift({ code: data.code, pin: data.creatorPin, title: data.quiz.title, type: data.quiz.type });
-      saveMyQuizzes();
-      audio.sfx('victory'); popConfetti(64, draft.type === 'couple');
-      showShareScreen(data);
-    } catch (err) {
-      toast(err?.message ? `Network error: ${err.message}` : 'Server error — please retry');
-    }
+      const parsed = await readApiJson(res);
+      if (res.ok && parsed.ok) data = parsed;
+    } catch {}
+
+    const code = data?.code || genLocalCode();
+    const creatorPin = data?.creatorPin || draft.creatorPin || String(Math.floor(1000 + Math.random() * 9000));
+    const urlToken = encodeQuizForUrl(draft, code);
+    const localQuizObj = decodeQuizFromUrl(urlToken);
+
+    const sharePayload = {
+      ok: true,
+      code,
+      creatorPin,
+      urlToken,
+      hasCustomPhotos,
+      quiz: data?.quiz || localQuizObj,
+      embeddedQuiz: localQuizObj,
+      savedOnline: !!data
+    };
+
+    myQuizzes.unshift({
+      code,
+      pin: creatorPin,
+      title: sharePayload.quiz.title,
+      type: sharePayload.quiz.type,
+      urlToken
+    });
+    saveMyQuizzes();
+    audio.sfx('victory'); popConfetti(64, draft.type === 'couple');
+    showShareScreen(sharePayload);
   }
   $('btnPublishQuiz').addEventListener('click', publishDraftQuiz);
 
@@ -608,60 +835,82 @@
   // SHARE SCREEN
   // =========================================================================
   function showShareScreen(data) {
-    const shareUrl = `${window.location.origin}/?quiz=${data.code}`;
+    const shareUrl = buildQuizShareUrl(data.code, data.urlToken || '');
     const isCouple = data.quiz.type === 'couple';
     $('shareCard').className = `card ${isCouple ? 'couple-accent' : ''}`;
     $('shareCard').innerHTML = `
       <div style="text-align:center">
-        <span class="eyebrow ${isCouple ? 'rose' : ''}">🎉 Quiz Ready!</span>
+        <span class="eyebrow ${isCouple ? 'rose' : ''}">🎉 Quiz Ready · Forever Link!</span>
         <h1 style="font-size:26px;margin-top:8px">${esc(data.quiz.title)}</h1>
-        <p class="muted" style="margin-top:4px">Send this link to your ${isCouple ? 'partner' : 'friends'}! Open the same link anytime to check live scores.</p>
+        <p class="muted" style="margin-top:4px">Send this link to your ${isCouple ? 'partner' : 'friends'}! It opens on any phone &amp; never expires 🔥</p>
       </div>
       <div class="share-link-box" style="margin-top:14px">${esc(shareUrl)}</div>
+      <div class="muted" style="margin-top:6px;text-align:center;font-size:11.5px">
+        ${data.hasCustomPhotos ? '⚠️ Custom photos are not embedded inside the forever-link — stickers &amp; text will always show!' : '📸 No database needed! Friends can send a screenshot of their final score card.'}
+      </div>
       <div class="card" style="margin-top:10px;padding:12px;text-align:center;background:rgba(255,255,255,0.06)">
-        <div class="muted">🔐 Creator PIN (Save this to view live scores!)</div>
+        <div class="muted">🔐 Creator PIN (Save this to view scores!)</div>
         <div style="font-family:'Space Grotesk',sans-serif;font-size:28px;font-weight:800;letter-spacing:0.25em;color:var(--gold);margin-top:2px">${esc(data.creatorPin)}</div>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px">
-        <button class="btn ${isCouple ? 'btn-rose' : 'btn-gold'}" id="btnCopyShare">📋 Copy Link</button>
+        <button class="btn ${isCouple ? 'btn-rose' : 'btn-gold'}" id="btnCopyShare">📋 Copy Forever Link</button>
         <a class="btn btn-mint" id="btnWaShare" target="_blank" rel="noopener" style="text-decoration:none">💬 Share on WhatsApp</a>
         <button class="btn btn-soft" id="btnPreviewPlay">▶ Test Play Quiz</button>
-        <button class="btn btn-soft" id="btnOpenDashNow">👑 Live Scoreboard (${data.code})</button>
+        <button class="btn btn-soft" id="btnOpenDashNow">👑 Live Scoreboard (${esc(data.code)})</button>
       </div>
     `;
     $('btnCopyShare').addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(shareUrl); toast('Link copied! Share it now 🔥'); audio.sfx('tap'); }
+      try { await navigator.clipboard.writeText(shareUrl); toast('Forever link copied! Share it now 🔥'); audio.sfx('tap'); }
       catch { toast(shareUrl); }
     });
     const waText = isCouple
       ? `Hey! I made a cute Couple Quiz for us ❤️\nLet's see our match score + unlock the gift prize 💋🎁\n${shareUrl}`
       : `I just made a fun Friends Quiz! Think you know me best? 😂🔥\n${shareUrl}`;
     $('btnWaShare').href = `https://wa.me/?text=${encodeURIComponent(waText)}`;
-    $('btnPreviewPlay').addEventListener('click', () => loadQuizToPlay(data.code));
-    $('btnOpenDashNow').addEventListener('click', () => openResultsDashboard(data.code, data.creatorPin));
+    $('btnPreviewPlay').addEventListener('click', () => loadQuizToPlay(data.code, data.embeddedQuiz || decodeQuizFromUrl(data.urlToken)));
+    $('btnOpenDashNow').addEventListener('click', () => openResultsDashboard(data.code, data.creatorPin, data.urlToken));
     show('shareScreen');
   }
 
   // =========================================================================
-  // PLAY QUIZ FLOW (?quiz=CODE)
+  // PLAY QUIZ FLOW (?quiz=CODE&d=TOKEN)
   // =========================================================================
   let playCtx = null;
 
-  async function loadQuizToPlay(code) {
+  async function loadQuizToPlay(code, embeddedQuiz = null) {
+    let q = null;
+    let standalone = false;
     try {
       const res = await fetch(`/api/quizzes/${encodeURIComponent(code)}`);
       const data = await readApiJson(res);
-      if (!res.ok || !data.ok) { toast(data.error || 'Quiz not found'); return show('homeScreen'); }
-      const q = data.quiz;
-      playCtx = { quiz: q, playerName: '', idx: 0, answers: [], hintShown: false };
-      setBackdrop(q.type === 'couple' ? 'couple' : 'friends');
-      renderPlayGate();
-      show('playScreen');
-      audio.startMusic('quiz');
-    } catch {
-      toast('Could not load quiz');
-      show('homeScreen');
+      if (res.ok && data.ok) {
+        q = data.quiz;
+      }
+    } catch {}
+
+    if (!q && embeddedQuiz) {
+      q = embeddedQuiz;
+      standalone = true;
     }
+
+    if (!q) {
+      toast('Quiz link is invalid or expired!');
+      return show('homeScreen');
+    }
+
+    playCtx = {
+      quiz: q,
+      embeddedQuiz,
+      standalone,
+      playerName: '',
+      idx: 0,
+      answers: [],
+      hintShown: false
+    };
+    setBackdrop(q.type === 'couple' ? 'couple' : 'friends');
+    renderPlayGate();
+    show('playScreen');
+    audio.startMusic('quiz');
   }
 
   function renderPlayGate() {
@@ -713,30 +962,43 @@
 
     $('btnStartPlay').addEventListener('click', async () => {
       const name = $('inpJoinName').value.trim();
-      try {
-        const res = await fetch(`/api/quizzes/${q.code}/check`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name })
-        });
-        const data = await readApiJson(res);
-        if (!res.ok || !data.ok) {
-          $('gateErr').innerHTML = `<div class="warn-banner">${esc(data.error)}</div>`;
-          audio.sfx('wrong'); return;
+      let result = null;
+      if (!playCtx.standalone) {
+        try {
+          const res = await fetch(`/api/quizzes/${q.code}/check`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name })
+          });
+          const data = await readApiJson(res);
+          if (res.status !== 404) {
+            result = (res.ok && data.ok) ? data : { ok: false, error: data.error || 'Cannot join quiz.' };
+          } else if (playCtx.embeddedQuiz) {
+            playCtx.standalone = true;
+          } else {
+            result = { ok: false, error: data.error || 'Quiz expired!' };
+          }
+        } catch {
+          if (playCtx.embeddedQuiz) playCtx.standalone = true;
+          else result = { ok: false, error: 'Network error — please retry!' };
         }
-        playCtx.playerName = data.name;
-        playCtx.playerAvatar = chosenAv;
-        playCtx.liveScore = 0;
-        playCtx.idx = 0; playCtx.answers = []; playCtx.hintShown = false;
-        audio.sfx('tap');
-        renderPlayQuestion();
-      } catch {
-        $('gateErr').innerHTML = `<div class="warn-banner">Network error — please retry!</div>`;
-        audio.sfx('wrong');
       }
+      if (!result) {
+        result = localValidateJoin(playCtx.embeddedQuiz || q, name);
+      }
+      if (!result.ok) {
+        $('gateErr').innerHTML = `<div class="warn-banner">${esc(result.error)}</div>`;
+        audio.sfx('wrong'); return;
+      }
+      playCtx.playerName = result.name;
+      playCtx.playerAvatar = chosenAv;
+      playCtx.liveScore = 0;
+      playCtx.idx = 0; playCtx.answers = []; playCtx.hintShown = false;
+      audio.sfx('tap');
+      renderPlayQuestion();
     });
 
     $('btnCreatorView').addEventListener('click', () => {
-      if (known?.pin) return openResultsDashboard(q.code, known.pin);
+      if (known?.pin) return openResultsDashboard(q.code, known.pin, known.urlToken);
       const pin = prompt('Enter your 4-digit Creator PIN:');
       if (pin) openResultsDashboard(q.code, pin.trim());
     });
@@ -793,14 +1055,29 @@
       playCtx.answers[idx] = oi;
       if ($('btnShowHint')) $('btnShowHint').classList.add('hidden');
 
-      let verdict = { ok: false, correct: oi, correctText: '' };
-      try {
-        const res = await fetch(`/api/quizzes/${quiz.code}/answer`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ qi: idx, picked: oi })
-        });
-        verdict = await readApiJson(res);
-      } catch {}
+      let verdict = null;
+      if (!playCtx.standalone) {
+        try {
+          const res = await fetch(`/api/quizzes/${quiz.code}/answer`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ qi: idx, picked: oi })
+          });
+          const data = await readApiJson(res);
+          if (res.ok && typeof data.correct === 'number') verdict = data;
+          else if (res.status === 404 && playCtx.embeddedQuiz) playCtx.standalone = true;
+        } catch {
+          if (playCtx.embeddedQuiz) playCtx.standalone = true;
+        }
+      }
+      if (!verdict) {
+        const eq = (playCtx.embeddedQuiz || quiz).questions[idx];
+        const correct = Number.isInteger(eq?.ans) ? eq.ans : 0;
+        verdict = {
+          ok: oi === correct,
+          correct,
+          correctText: eq?.opts?.[correct]?.text || ''
+        };
+      }
 
       const allBtns = $('playCard').querySelectorAll('[data-pick-ans]');
       allBtns.forEach((b, bi) => {
@@ -833,18 +1110,69 @@
   }
 
   async function submitQuizAttempt() {
-    const { quiz, playerName, playerAvatar, answers } = playCtx;
-    try {
-      const res = await fetch(`/api/quizzes/${quiz.code}/submit`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playerName, playerAvatar, answers })
-      });
-      const data = await readApiJson(res);
-      if (!res.ok || !data.ok) { toast(data.error || 'Submit failed'); return; }
-      renderEndResult(data);
-    } catch {
-      toast('Network error — please retry');
+    const { quiz, embeddedQuiz, playerName, playerAvatar, answers } = playCtx;
+    if (!playCtx.standalone) {
+      try {
+        const res = await fetch(`/api/quizzes/${quiz.code}/submit`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ playerName, playerAvatar, answers })
+        });
+        const data = await readApiJson(res);
+        if (res.ok && data.ok) {
+          renderEndResult(data);
+          return;
+        }
+        if (res.status !== 404 && !embeddedQuiz) {
+          toast(data.error || 'Submit failed');
+          return;
+        }
+      } catch {
+        if (!embeddedQuiz) { toast('Network error — please retry'); return; }
+      }
     }
+
+    // Zero-DB local scoring fallback (never loses player's result!)
+    const srcQuiz = embeddedQuiz || quiz;
+    let score = 0;
+    const details = srcQuiz.questions.map((q, i) => {
+      const picked = Number.isInteger(answers[i]) ? answers[i] : -1;
+      const correct = Number.isInteger(q.ans) ? q.ans : 0;
+      const ok = picked === correct;
+      if (ok) score++;
+      return {
+        q: q.q,
+        picked,
+        correct,
+        ok,
+        pickedText: q.opts?.[picked]?.text || '',
+        correctText: q.opts?.[correct]?.text || ''
+      };
+    });
+    const total = srcQuiz.questions.length;
+    const pct = Math.round((score / total) * 100);
+    const existing = loadLocalSubs(srcQuiz.code);
+    const prevCount = existing.filter(s => norm(s.playerName) === norm(playerName)).length;
+    const submission = {
+      playerName,
+      playerAvatar,
+      score,
+      total,
+      pct,
+      ts: Date.now(),
+      attemptNo: prevCount + 1,
+      details
+    };
+    existing.push(submission);
+    saveLocalSubs(srcQuiz.code, existing);
+
+    renderEndResult({
+      ok: true,
+      offlineMode: true,
+      isFirstAttempt: prevCount === 0,
+      attempt: submission,
+      prize: localPickPrizeForScore(srcQuiz, pct),
+      leaderboard: localBuildLeaderboard(srcQuiz.code)
+    });
   }
 
   function getScoreMood(pct, isCouple) {
@@ -880,6 +1208,7 @@
             <span class="chip mint">✅ ${attempt.score} Right</span>
             <span class="chip rose">❌ ${attempt.total - attempt.score} Wrong</span>
           </div>
+          ${data.offlineMode ? `<div style="margin-top:9px;font-size:11.5px;opacity:0.9">📸 Send a screenshot of this card to <strong>${esc(quiz.creatorName)}</strong>!</div>` : ''}
         </div>
 
         <div style="margin-top:12px">
@@ -939,56 +1268,80 @@
   }
 
   // =========================================================================
-  // CREATOR LIVE RESULTS DASHBOARD (Same Link + PIN!)
+  // CREATOR LIVE RESULTS DASHBOARD (Same Link + PIN, graceful local fallback!)
   // =========================================================================
-  async function openResultsDashboard(code, pin) {
+  async function openResultsDashboard(code, pin, urlToken = '') {
+    let data = null;
     try {
       const res = await fetch(`/api/quizzes/${encodeURIComponent(code)}/results?pin=${encodeURIComponent(pin)}`);
-      const data = await readApiJson(res);
-      if (!res.ok || !data.ok) { toast(data.error || 'Wrong PIN'); return; }
-      const isCouple = data.type === 'couple';
-      setBackdrop(isCouple ? 'couple' : 'friends');
-      const shareUrl = `${window.location.origin}/?quiz=${data.code}`;
-      $('resultsCard').className = `card ${isCouple ? 'couple-accent' : ''}`;
-      $('resultsCard').innerHTML = `
-        <span class="eyebrow ${isCouple ? 'rose' : ''}">👑 Creator Dashboard · ${esc(data.code)}</span>
-        <h1 style="font-size:24px;margin-top:6px">${esc(data.title)}</h1>
-        <div class="share-link-box" style="margin-top:10px">${esc(shareUrl)}</div>
-        <button class="btn btn-gold" id="btnCopyDashLink" style="margin-top:8px">📋 Copy Link Again</button>
+      const parsed = await readApiJson(res);
+      if (res.ok && parsed.ok) data = parsed;
+      else if (res.status === 403) { toast(parsed.error || 'Wrong PIN'); return; }
+    } catch {}
 
-        <span class="lbl">🏆 Live Scores (${data.leaderboard.length} players)</span>
-        <div class="lb-list">
-          ${data.leaderboard.length ? data.leaderboard.map((r, i) => `
-            <div class="lb-row ${i === 0 ? 'top' : ''}">
-              <span>${i === 0 ? '👑' : i + 1 + '.'} ${esc(r.playerName)}</span>
-              <span class="lb-score">${r.score}/${r.total} (${r.pct}%)</span>
-            </div>
-          `).join('') : '<div class="muted" style="text-align:center;padding:14px">No attempts yet — share your link! 🚀</div>'}
-        </div>
-
-        ${data.submissions.length ? `
-          <span class="lbl" style="margin-top:16px">📋 Detailed Answers</span>
-          ${data.submissions.slice(0, 8).map(sub => `
-            <div class="card" style="padding:11px;margin-top:8px;background:rgba(255,255,255,0.05)">
-              <div class="flex-row" style="justify-content:space-between">
-                <strong>${esc(sub.playerName)} (Attempt #${sub.attemptNo})</strong>
-                <span class="chip ${sub.pct >= 70 ? 'mint' : 'rose'}">${sub.score}/${sub.total}</span>
-              </div>
-              ${sub.details.map(d => `<div class="detail-row ${d.ok ? 'ok' : 'bad'}">${d.ok ? '✅' : '❌'} ${esc(d.q)} — <strong>${esc(d.pickedText || 'Skipped')}</strong></div>`).join('')}
-            </div>
-          `).join('')}
-        ` : ''}
-
-        <button class="btn btn-soft" id="btnRefreshDash" style="margin-top:14px">↻ Refresh Live Scores</button>
-      `;
-      $('btnCopyDashLink').addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(shareUrl); toast('Link copied!'); } catch { toast(shareUrl); }
-      });
-      $('btnRefreshDash').addEventListener('click', () => openResultsDashboard(code, pin));
-      show('resultsScreen');
-    } catch {
-      toast('Could not load dashboard');
+    const mine = myQuizzes.find(m => m.code === code);
+    const token = urlToken || mine?.urlToken || '';
+    if (!data && token) {
+      const eq = decodeQuizFromUrl(token);
+      if (eq) {
+        const subs = loadLocalSubs(code);
+        data = {
+          ok: true,
+          offlineMode: true,
+          code,
+          title: eq.title,
+          type: eq.type,
+          leaderboard: localBuildLeaderboard(code),
+          submissions: subs.slice().reverse()
+        };
+      }
     }
+    if (!data) {
+      toast('No synced cloud scores on this server yet — share your forever-link & ask friends for screenshots!');
+      return;
+    }
+
+    const isCouple = data.type === 'couple';
+    setBackdrop(isCouple ? 'couple' : 'friends');
+    const shareUrl = buildQuizShareUrl(data.code, token);
+    $('resultsCard').className = `card ${isCouple ? 'couple-accent' : ''}`;
+    $('resultsCard').innerHTML = `
+      <span class="eyebrow ${isCouple ? 'rose' : ''}">👑 Creator Dashboard · ${esc(data.code)}</span>
+      <h1 style="font-size:24px;margin-top:6px">${esc(data.title)}</h1>
+      <div class="share-link-box" style="margin-top:10px">${esc(shareUrl)}</div>
+      <button class="btn btn-gold" id="btnCopyDashLink" style="margin-top:8px">📋 Copy Forever Link</button>
+      ${data.offlineMode ? `<div class="muted" style="margin-top:8px;text-align:center;font-size:11.5px">📱 Showing scores from this device (no cloud DB connected). Ask friends on other phones to send a screenshot of their final result card!</div>` : ''}
+
+      <span class="lbl">🏆 Scores (${data.leaderboard.length} players)</span>
+      <div class="lb-list">
+        ${data.leaderboard.length ? data.leaderboard.map((r, i) => `
+          <div class="lb-row ${i === 0 ? 'top' : ''}">
+            <span>${i === 0 ? '👑' : i + 1 + '.'} ${esc(r.playerAvatar || '🧑')} ${esc(r.playerName)}</span>
+            <span class="lb-score">${r.score}/${r.total} (${r.pct}%)</span>
+          </div>
+        `).join('') : '<div class="muted" style="text-align:center;padding:14px">No attempts yet — share your forever-link! 🚀</div>'}
+      </div>
+
+      ${data.submissions.length ? `
+        <span class="lbl" style="margin-top:16px">📋 Detailed Answers</span>
+        ${data.submissions.slice(0, 8).map(sub => `
+          <div class="card" style="padding:11px;margin-top:8px;background:rgba(255,255,255,0.05)">
+            <div class="flex-row" style="justify-content:space-between">
+              <strong>${esc(sub.playerName)} (Attempt #${sub.attemptNo})</strong>
+              <span class="chip ${sub.pct >= 70 ? 'mint' : 'rose'}">${sub.score}/${sub.total}</span>
+            </div>
+            ${sub.details.map(d => `<div class="detail-row ${d.ok ? 'ok' : 'bad'}">${d.ok ? '✅' : '❌'} ${esc(d.q)} — <strong>${esc(d.pickedText || 'Skipped')}</strong></div>`).join('')}
+          </div>
+        `).join('')}
+      ` : ''}
+
+      <button class="btn btn-soft" id="btnRefreshDash" style="margin-top:14px">↻ Refresh Scores</button>
+    `;
+    $('btnCopyDashLink').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(shareUrl); toast('Forever link copied!'); } catch { toast(shareUrl); }
+    });
+    $('btnRefreshDash').addEventListener('click', () => openResultsDashboard(code, pin, token));
+    show('resultsScreen');
   }
 
   // =========================================================================
@@ -1127,11 +1480,14 @@
   $('btnWishReplay').addEventListener('click', () => startWishMovie(currentWish));
   $('btnWishHome').addEventListener('click', () => { history.replaceState({}, '', window.location.pathname); show('homeScreen'); });
 
-  // Boot: open ?quiz=CODE or ?wish=NAME directly if shared link!
+  // Boot: open ?quiz=CODE&d=TOKEN (or #q=TOKEN) or ?wish=NAME directly if shared link!
   const params = new URLSearchParams(window.location.search);
   const qParam = params.get('quiz');
+  const hashToken = window.location.hash.startsWith('#q=') ? window.location.hash.slice(3) : '';
+  const dataToken = params.get('d') || hashToken;
+  const embeddedOnBoot = dataToken ? decodeQuizFromUrl(dataToken) : null;
   const wishParam = params.get('wish');
-  if (qParam) loadQuizToPlay(qParam.toUpperCase());
+  if (qParam || embeddedOnBoot) loadQuizToPlay((qParam || embeddedOnBoot.code || 'QUIZ').toUpperCase(), embeddedOnBoot);
   else if (wishParam) startWishMovie({ to: wishParam, from: params.get('from') || '', msg: params.get('msg') || '' });
   else show('homeScreen');
 })();

@@ -16,7 +16,8 @@ const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT = __dirname;
-const DATA_DIR = path.join(ROOT, 'data');
+// Vercel's /var/task filesystem is read-only; use /tmp automatically in serverless mode
+const DATA_DIR = process.env.VERCEL ? path.join('/tmp', 'north-pole-data') : path.join(ROOT, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'quizzes.json');
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_BODY_BYTES = 4 * 1024 * 1024; // 4 MB for compressed option images
@@ -33,7 +34,9 @@ const MIME = {
   '.webp': 'image/webp'
 };
 
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+try {
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+} catch {}
 
 let store = { quizzes: {} };
 try {
@@ -237,7 +240,7 @@ function pickPrizeForScore(quiz, pct) {
   return { tier: 'funny', badge: '😂 Fake Friend Alert', title: 'Caught Lackin!', reward: 'First Round of Snacks Is On You 😅🎉' };
 }
 
-const server = http.createServer(async (req, res) => {
+async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     return sendJson(res, 200, { ok: true });
   }
@@ -419,8 +422,13 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(content);
   });
-});
+}
 
-server.listen(PORT, () => {
-  console.log(`North Pole Quiz Party running at http://localhost:${PORT}`);
-});
+module.exports = handler;
+
+if (require.main === module) {
+  const server = http.createServer(handler);
+  server.listen(PORT, () => {
+    console.log(`North Pole Quiz Party running at http://localhost:${PORT}`);
+  });
+}

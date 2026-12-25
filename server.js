@@ -407,13 +407,15 @@ async function handler(req, res) {
     }
   }
 
-  // Static files
+  // Static files (check both __dirname and process.cwd() for serverless bundling safety)
   let rel = pathname === '/' ? '/index.html' : decodeURIComponent(pathname);
   // Protect internal data/server files
   if (rel.startsWith('/data') || rel.includes('server.js') || rel.includes('..')) {
     res.writeHead(403); return res.end('Forbidden');
   }
-  const filePath = path.join(ROOT, rel);
+  const cleanRel = rel.replace(/^\/+/, '');
+  let filePath = path.join(ROOT, cleanRel);
+  if (!fs.existsSync(filePath)) filePath = path.join(process.cwd(), cleanRel);
   fs.readFile(filePath, (err, content) => {
     if (err) {
       res.writeHead(404); return res.end('Not found');

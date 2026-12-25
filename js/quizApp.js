@@ -29,6 +29,16 @@
     toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
   }
 
+  async function readApiJson(res) {
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      const hint = text.replace(/\s+/g, ' ').trim().slice(0, 60);
+      return { ok: false, error: `Server error (${res.status})${hint ? ': ' + hint : ''}` };
+    }
+  }
+
   // =========================================================================
   // REALISTIC FALLING ROSE PETALS + SNOW + CONFETTI CANVAS
   // =========================================================================
@@ -582,14 +592,14 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(draft)
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) { toast(data.error || 'Create failed'); return; }
+      const data = await readApiJson(res);
+      if (!res.ok || !data.ok) { toast(data.error || `Create failed (${res.status})`); return; }
       myQuizzes.unshift({ code: data.code, pin: data.creatorPin, title: data.quiz.title, type: data.quiz.type });
       saveMyQuizzes();
       audio.sfx('victory'); popConfetti(64, draft.type === 'couple');
       showShareScreen(data);
-    } catch {
-      toast('Server error — please retry');
+    } catch (err) {
+      toast(err?.message ? `Network error: ${err.message}` : 'Server error — please retry');
     }
   }
   $('btnPublishQuiz').addEventListener('click', publishDraftQuiz);
@@ -640,7 +650,7 @@
   async function loadQuizToPlay(code) {
     try {
       const res = await fetch(`/api/quizzes/${encodeURIComponent(code)}`);
-      const data = await res.json();
+      const data = await readApiJson(res);
       if (!res.ok || !data.ok) { toast(data.error || 'Quiz not found'); return show('homeScreen'); }
       const q = data.quiz;
       playCtx = { quiz: q, playerName: '', idx: 0, answers: [], hintShown: false };
@@ -703,21 +713,26 @@
 
     $('btnStartPlay').addEventListener('click', async () => {
       const name = $('inpJoinName').value.trim();
-      const res = await fetch(`/api/quizzes/${q.code}/check`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name })
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        $('gateErr').innerHTML = `<div class="warn-banner">${esc(data.error)}</div>`;
-        audio.sfx('wrong'); return;
+      try {
+        const res = await fetch(`/api/quizzes/${q.code}/check`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name })
+        });
+        const data = await readApiJson(res);
+        if (!res.ok || !data.ok) {
+          $('gateErr').innerHTML = `<div class="warn-banner">${esc(data.error)}</div>`;
+          audio.sfx('wrong'); return;
+        }
+        playCtx.playerName = data.name;
+        playCtx.playerAvatar = chosenAv;
+        playCtx.liveScore = 0;
+        playCtx.idx = 0; playCtx.answers = []; playCtx.hintShown = false;
+        audio.sfx('tap');
+        renderPlayQuestion();
+      } catch {
+        $('gateErr').innerHTML = `<div class="warn-banner">Network error — please retry!</div>`;
+        audio.sfx('wrong');
       }
-      playCtx.playerName = data.name;
-      playCtx.playerAvatar = chosenAv;
-      playCtx.liveScore = 0;
-      playCtx.idx = 0; playCtx.answers = []; playCtx.hintShown = false;
-      audio.sfx('tap');
-      renderPlayQuestion();
     });
 
     $('btnCreatorView').addEventListener('click', () => {
@@ -784,7 +799,7 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ qi: idx, picked: oi })
         });
-        verdict = await res.json();
+        verdict = await readApiJson(res);
       } catch {}
 
       const allBtns = $('playCard').querySelectorAll('[data-pick-ans]');
@@ -819,13 +834,17 @@
 
   async function submitQuizAttempt() {
     const { quiz, playerName, playerAvatar, answers } = playCtx;
-    const res = await fetch(`/api/quizzes/${quiz.code}/submit`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ playerName, playerAvatar, answers })
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) { toast(data.error || 'Submit failed'); return; }
-    renderEndResult(data);
+    try {
+      const res = await fetch(`/api/quizzes/${quiz.code}/submit`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playerName, playerAvatar, answers })
+      });
+      const data = await readApiJson(res);
+      if (!res.ok || !data.ok) { toast(data.error || 'Submit failed'); return; }
+      renderEndResult(data);
+    } catch {
+      toast('Network error — please retry');
+    }
   }
 
   function getScoreMood(pct, isCouple) {
@@ -925,7 +944,7 @@
   async function openResultsDashboard(code, pin) {
     try {
       const res = await fetch(`/api/quizzes/${encodeURIComponent(code)}/results?pin=${encodeURIComponent(pin)}`);
-      const data = await res.json();
+      const data = await readApiJson(res);
       if (!res.ok || !data.ok) { toast(data.error || 'Wrong PIN'); return; }
       const isCouple = data.type === 'couple';
       setBackdrop(isCouple ? 'couple' : 'friends');

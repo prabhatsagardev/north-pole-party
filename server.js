@@ -50,6 +50,7 @@ try {
 
 function saveStore() {
   try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2), 'utf8');
   } catch (err) {
     console.error('Failed to persist store:', err.message);
@@ -85,6 +86,7 @@ function genPin() {
 }
 
 function sendJson(res, status, obj) {
+  if (res.headersSent) return;
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': process.env.CORS_ORIGIN || '*',
@@ -95,6 +97,23 @@ function sendJson(res, status, obj) {
 }
 
 function readJson(req) {
+  // Handle Vercel / proxy environments where req.body is already pre-parsed
+  if (req.body !== undefined && req.body !== null) {
+    if (Buffer.isBuffer(req.body)) {
+      try { return Promise.resolve(JSON.parse(req.body.toString('utf8') || '{}')); }
+      catch { return Promise.reject(new Error('Invalid JSON')); }
+    }
+    if (typeof req.body === 'string') {
+      try { return Promise.resolve(JSON.parse(req.body || '{}')); }
+      catch { return Promise.reject(new Error('Invalid JSON')); }
+    }
+    if (typeof req.body === 'object') {
+      return Promise.resolve(req.body);
+    }
+  }
+  if (req.readableEnded) {
+    return Promise.resolve({});
+  }
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -241,12 +260,14 @@ function pickPrizeForScore(quiz, pct) {
 }
 
 async function handler(req, res) {
-  if (req.method === 'OPTIONS') {
-    return sendJson(res, 200, { ok: true });
-  }
+  try {
+    if (req.method === 'OPTIONS') {
+      return sendJson(res, 200, { ok: true });
+    }
 
-  const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const pathname = urlObj.pathname;
+    const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const rawPath = urlObj.searchParams.get('__path') || urlObj.pathname;
+    const pathname = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath;
 
   // Health check
   if (pathname === '/health') {
@@ -424,6 +445,10 @@ async function handler(req, res) {
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
     res.end(content);
   });
+  } catch (err) {
+    console.error('Unhandled handler error:', err);
+    return sendJson(res, 500, { ok: false, error: 'Internal server error' });
+  }
 }
 
 module.exports = handler;

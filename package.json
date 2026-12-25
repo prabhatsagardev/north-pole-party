@@ -1,0 +1,12 @@
+{
+  "name": "north-pole-party",
+  "version": "2.0.0",
+  "description": "Mobile-first viral Friends & Couple Quiz Creator + Festive Mini-Game with shareable links, live creator scoreboard, gift prizes & rose petal aesthetics.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: north-pole-quiz-party
+    env: node
+    plan: free
+    buildCommand: echo "Zero build step needed"
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: CORS_ORIGIN
+        value: "*"

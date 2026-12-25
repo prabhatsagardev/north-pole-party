@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="description" content="Create custom Friends & Couple quizzes with real rose aesthetics, stickers, photo options, shareable links, live creator scoreboard & winning gift prizes!" />
+  <meta name="theme-color" content="#081224" />
+  <title>North Pole Party — Friends &amp; Couple Quiz Maker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Dual Photorealistic Backdrops -->
+  <div class="bg-stage" aria-hidden="true">
+    <img id="bgFriends" class="bg-layer active" src="./assets/quiz_bg.jpg" alt="" />
+    <img id="bgCouple" class="bg-layer" src="./assets/couple_bg.jpg" alt="" />
+    <div class="bg-vignette"></div>
+  </div>
+
+  <!-- Rose Petals / Snow / Confetti Canvas -->
+  <canvas id="fxCanvas" aria-hidden="true"></canvas>
+
+  <!-- Slim Mobile-First Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-pill hidden" id="btnBackHome" aria-label="Back Home">←</button>
+      <div class="brand-pill"><span class="dot"></span> North Pole Party</div>
+    </div>
+    <button class="icon-pill" id="btnSound" aria-label="Toggle Sound">🔊</button>
+  </header>
+
+  <div id="toastEl" class="toast hidden" role="status"></div>
+
+  <!-- HOME HUB: Both Flagship Worlds Side-by-Side! -->
+  <main id="homeScreen" class="screen">
+    <div class="shell wide">
+      <div class="hero">
+        <span class="eyebrow">🎄 North Pole Party · Phone &amp; Laptop</span>
+        <h1>Choose Your World!</h1>
+        <p>Play the viral Friends &amp; Couple Quiz Maker OR fly Santa's Turbo Sleigh through aurora skies!</p>
+      </div>
+
+      <div class="hub-grid">
+        <button class="game-card" id="btnOpenWish">
+          <div class="card-art">
+            <span class="card-tag">🎬 Video Wish</span>
+            <img src="./assets/quiz_bg.jpg" alt="Santa's Wish preview" />
+            <img src="./assets/santa_avatar.jpg" alt="Santa Claus" style="position:absolute;left:50%;top:48%;transform:translate(-50%,-50%);width:92px;height:92px;border-radius:26px;object-fit:cover;border:3px solid #ffd452;box-shadow:0 10px 30px rgba(0,0,0,0.6),0 0 28px rgba(255,212,82,0.45);z-index:2" />
+            <span style="position:absolute;right:20%;bottom:24%;font-size:32px;z-index:3;filter:drop-shadow(0 6px 12px rgba(0,0,0,0.6))">🎁</span>
+          </div>
+          <div class="card-body">
+            <h2>🎅 Santa's Wish</h2>
+            <p>Watch Santa fly in from the <strong>North Pole</strong>, speak a real Merry Christmas wish &amp; deliver a <strong>shareable gift!</strong></p>
+            <span class="card-cta rose">▶ Watch Wish</span>
+          </div>
+        </button>
+
+        <button class="game-card" id="openQuizHubCard">
+          <div class="card-art">
+            <span class="card-tag">🔥 Friends &amp; Couples</span>
+            <img src="./assets/card_quiz.jpg" alt="Festive Party Quiz preview" />
+          </div>
+          <div class="card-body">
+            <h2>🎉 Play Quiz</h2>
+            <p><strong>Create with Friends</strong> &amp; <strong>Create with Couple</strong> — custom questions, stickers, photo options, shareable link, live scores &amp; gift prize! 💋🎁</p>
+            <span class="card-cta">▶ Open Quiz Maker</span>
+          </div>
+        </button>
+
+        <button class="game-card" id="btnPlaySleigh">
+          <div class="card-art">
+            <span class="card-tag">⚡ 1-Tap Flight</span>
+            <img src="./assets/card_sleigh.jpg" alt="Sleigh Turbo Rush preview" />
+          </div>
+          <div class="card-body">
+            <h2>🛷 Sleigh Turbo Rush</h2>
+            <p>Hold <strong>Tap / Space</strong> to soar through aurora skies, candy-cane rings, shooting stars &amp; firework chimneys!</p>
+            <span class="card-cta mint">▶ Fly Sleigh</span>
+          </div>
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <!-- SANTA'S WISH SETUP -->
+  <section id="wishSetupScreen" class="screen hidden" aria-label="Personalize Santa's Wish">
+    <div class="shell">
+      <div class="hero">
+        <span class="eyebrow rose">🎬 Cinematic North Pole Greeting</span>
+        <h1>Santa's Christmas Wish</h1>
+        <p>Personalize a magical arrival video with Santa's voice, gift reveal &amp; a WhatsApp link!</p>
+      </div>
+      <div class="card couple-accent">
+        <span class="lbl">Who is this wish for?</span>
+        <input class="field" id="wishTo" maxlength="24" placeholder="e.g. Priya, Aarav, My Family..." />
+        <span class="lbl">From (Optional)</span>
+        <input class="field" id="wishFrom" maxlength="24" placeholder="Your name or leave blank for Santa" />
+        <span class="lbl">Custom Message (Optional)</span>
+        <textarea class="field" id="wishMsg" rows="2" maxlength="160" placeholder="May your Christmas sparkle with laughter, warmth &amp; dreams come true!" style="resize:none"></textarea>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px">
+          <button class="btn btn-rose" id="btnStartWishMovie">🎬 Play Santa's Arrival</button>
+          <button class="btn btn-mint" id="btnShareWishLink">💬 Copy Shareable Wish Link</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SANTA'S WISH MOVIE SCREEN -->
+  <section id="wishMovieScreen" class="screen wish-movie-screen hidden" aria-label="Santa Arrival Movie">
+    <canvas id="wishCanvas"></canvas>
+    <button class="wish-skip-btn" id="btnWishSkip">Skip to Gift →</button>
+    <div class="wish-overlay hidden" id="wishOverlay">
+      <div class="wish-gold-card">
+        <div class="santa-gift-hero">
+          <div class="santa-portrait-wrap">
+            <img src="./assets/santa_avatar.jpg" alt="Santa Claus" class="santa-portrait" />
+            <span class="santa-spark s1">✨</span>
+            <span class="santa-spark s2">🎄</span>
+          </div>
+          <button class="end-gift-btn" id="wishGiftBtn" aria-label="Open Christmas Gift">
+            <span class="end-gift-icon" id="wishGiftIcon">🎁</span>
+            <span class="end-gift-tap" id="wishGiftTap">Open Gift!</span>
+          </button>
+        </div>
+        <span class="eyebrow" style="margin-top:6px">🎄 North Pole Special Delivery</span>
+        <h2 class="santa-end-title" id="wishCardHeading">Merry Christmas!</h2>
+        <div class="wish-letter hidden" id="wishCardLetter"></div>
+        <div class="inline-row" style="margin-top:14px">
+          <button class="btn btn-gold" id="btnWishReplay">↻ Replay</button>
+          <a class="btn btn-mint" id="btnWishWa" target="_blank" rel="noopener" style="text-decoration:none">💬 Share</a>
+        </div>
+        <button class="btn btn-soft" id="btnWishHome" style="margin-top:8px">⌂ Home</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- QUIZ HUB (Inside Play Quiz: Create with Friends / Couple + How to Play + My Quizzes) -->
+  <section id="quizHubScreen" class="screen hidden" aria-label="Quiz Maker Hub">
+    <div class="shell">
+      <div class="hero">
+        <span class="eyebrow">🎉 Play Quiz · Viral Maker</span>
+        <h1>Create, Share &amp; Laugh!</h1>
+        <p>Write custom questions, share the link, and see who scores the highest on your live leaderboard!</p>
+      </div>
+
+      <div class="dual-grid">
+        <button class="hero-choice" id="btnCreateFriends">
+          <img class="choice-avatar" src="./assets/santa_avatar.jpg" alt="Friends Quiz" />
+          <div class="choice-text">
+            <h2>👥 Create with Friends</h2>
+            <p>Open to anyone or lock to <strong>Selected Names</strong> only. Fun stickers &amp; live ranking!</p>
+          </div>
+          <span class="choice-arrow">→</span>
+        </button>
+
+        <button class="hero-choice couple" id="btnCreateCouple">
+          <img class="choice-avatar" src="./assets/reindeer_avatar.jpg" alt="Couple Quiz" />
+          <div class="choice-text">
+            <h2>❤️ Create with Couple</h2>
+            <p>Real rose petals theme! <strong>Same Vibe</strong> or <strong>Know Me</strong> + animated Gift Prize 💋🎁</p>
+          </div>
+          <span class="choice-arrow">→</span>
+        </button>
+      </div>
+
+      <div class="card">
+        <div style="font-size:12px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; color:var(--gold); text-align:center">📖 How to Play (3 Easy Steps)</div>
+        <div class="steps-grid">
+          <div class="step-item">
+            <span class="num">1️⃣</span>
+            <div class="st">Build Quiz</div>
+            <div class="ss">Write questions or pick suggestions + stickers/photos</div>
+          </div>
+          <div class="step-item">
+            <span class="num">2️⃣</span>
+            <div class="st">Share Link</div>
+            <div class="ss">Send on WhatsApp &amp; keep your 4-digit PIN safe</div>
+          </div>
+          <div class="step-item">
+            <span class="num">3️⃣</span>
+            <div class="st">Scores &amp; Prize</div>
+            <div class="ss">See everyone's name &amp; score live on your dashboard!</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="myQuizzesBox" class="card hidden">
+        <span class="lbl">👑 My Created Quizzes (Live Scores)</span>
+        <div id="myQuizzesList" class="lb-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CREATE QUIZ SCREEN -->
+  <section id="createScreen" class="screen hidden" aria-label="Create Quiz">
+    <div class="shell">
+      <div class="hero" id="createHeader"></div>
+      <div id="createForm" style="display:flex; flex-direction:column; gap:12px"></div>
+    </div>
+  </section>
+
+  <!-- Sticky bottom create button (thumb-friendly on mobile!) -->
+  <div id="stickyCreateBar" class="sticky-cta hidden">
+    <div class="inner">
+      <button class="btn btn-gold" id="btnPublishQuiz">✨ Create Quiz &amp; Get Link</button>
+    </div>
+  </div>
+
+  <!-- SHARE SCREEN -->
+  <section id="shareScreen" class="screen hidden" aria-label="Share Quiz">
+    <div class="shell">
+      <div id="shareCard" class="card"></div>
+    </div>
+  </section>
+
+  <!-- PLAY QUIZ SCREEN (?quiz=CODE) -->
+  <section id="playScreen" class="screen hidden" aria-label="Play Quiz">
+    <div class="shell">
+      <div id="playCard" class="card"></div>
+    </div>
+  </section>
+
+  <!-- CREATOR RESULTS DASHBOARD -->
+  <section id="resultsScreen" class="screen hidden" aria-label="Live Results Dashboard">
+    <div class="shell">
+      <div id="resultsCard" class="card"></div>
+    </div>
+  </section>
+
+  <!-- STICKER DRAWER -->
+  <div id="stickerDrawer" class="picker-pop hidden" role="dialog" aria-label="Choose Sticker">
+    <div class="flex-row" style="justify-content:space-between">
+      <strong style="font-size:13px">Pick a Sticker</strong>
+      <button id="btnCloseSticker" class="icon-pill" style="height:30px; min-width:30px; font-size:12px">✕</button>
+    </div>
+    <div class="sticker-grid" id="stickerGrid"></div>
+  </div>
+
+  <!-- BONUS SLEIGH TURBO RUSH (Fixed Compact Single-Row Mobile HUD!) -->
+  <section id="sleighScreen" class="screen hidden" aria-label="Sleigh Turbo Rush">
+    <canvas id="sleighCanvas"></canvas>
+    <div class="sleigh-hud">
+      <span class="sleigh-pill">⭐ <span id="sleighScore">0</span></span>
+      <span class="sleigh-pill" style="color:#ffd452"><span id="sleighCombo">🔥x1</span></span>
+      <span class="sleigh-pill" style="color:var(--mint)">Best <span id="sleighBest">0</span></span>
+      <span class="sleigh-pill" id="sleighTurbo" style="display:none; border-color:#38e59d; color:#a8ffe0">⚡</span>
+      <span class="sleigh-pill" id="sleighShield" style="display:none; border-color:#74dcff; color:#d8f6ff">🛡️</span>
+    </div>
+    <div class="sleigh-prompt" id="sleighPrompt">Tap / Hold Screen or Space to Fly!</div>
+    <div class="sleigh-over hidden" id="sleighOver">
+      <div class="santa-end-card">
+        <div class="santa-end-glow"></div>
+        <div class="santa-gift-hero">
+          <div class="santa-portrait-wrap">
+            <img src="./assets/santa_avatar.jpg" alt="Santa Claus" class="santa-portrait" />
+            <span class="santa-spark s1">✨</span>
+            <span class="santa-spark s2">❄️</span>
+          </div>
+          <button class="end-gift-btn" id="slGiftBtn" aria-label="Open Santa's gift">
+            <span class="end-gift-icon" id="slGiftIcon">🎁</span>
+            <span class="end-gift-tap" id="slGiftTap">Tap Gift!</span>
+          </button>
+        </div>
+
+        <span class="eyebrow" id="slEndBadge" style="margin-top:8px">🎄 Santa's Delivery Report</span>
+        <h2 class="santa-end-title" id="slEndTitle">Ho Ho Ho! Great Run!</h2>
+        <p class="santa-gift-msg hidden" id="slGiftMsg"></p>
+
+        <div class="end-stats-grid">
+          <div class="end-stat"><span class="k">Score</span><strong id="slFinalScore" style="color:var(--gold)">0</strong></div>
+          <div class="end-stat"><span class="k">Best</span><strong id="slFinalBest" style="color:var(--mint)">0</strong></div>
+          <div class="end-stat"><span class="k">Gifts 🎁</span><strong id="slFinalGifts" style="color:#ff94ad">0</strong></div>
+          <div class="end-stat"><span class="k">Rings ⚡</span><strong id="slFinalRings" style="color:#74dcff">0</strong></div>
+        </div>
+
+        <div class="end-actions">
+          <button class="btn btn-gold" id="btnSleighAgain">▶ Fly Again</button>
+          <button class="btn btn-soft" id="btnSleighHome">⌂ Home</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script src="./js/audio.js"></script>
+  <script src="./js/suggestions.js"></script>
+  <script src="./js/sleighGame.js"></script>
+  <script src="./js/santaWish.js"></script>
+  <script src="./js/quizApp.js"></script>
+</body>
+</html>
